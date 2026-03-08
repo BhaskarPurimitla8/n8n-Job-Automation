@@ -1,0 +1,361 @@
+{
+  "name": "Job Links Provider",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        96,
+        112
+      ],
+      "id": "4cd57e8d-1074-48d6-9cce-2af7dd2a09af",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "Roles",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        512,
+        112
+      ],
+      "id": "dd36141d-5fb8-4487-9b9b-2963c8e60a5f",
+      "name": "Split Roles"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "Locations",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        720,
+        112
+      ],
+      "id": "941fd751-b9e1-4fd8-a38e-013f960d9841",
+      "name": "Split Locations"
+    },
+    {
+      "parameters": {
+        "jsCode": "// MODE: Run once for all items\n// LANGUAGE: JavaScript\n// PURPOSE: Flatten Adzuna results -> keep ONLY your allowed roles -> STRICT fresher-only filtering\n\nconst ALLOWED_ROLES = [\n  \"Data Analyst\",\n  \"Junior Data Analyst\",\n  \"Business Analyst\",\n  \"SQL Developer\",\n  \"Junior SQL Developer\",\n  \"Power BI Developer\",\n  \"BI Analyst\",\n  \"MIS Executive\",\n  \"Reporting Analyst\",\n  \"Junior Python Developer\",\n  \"Associate Software Engineer\",\n  \"Frontend Developer\",\n  \"React Developer\",\n  \"AI Engineer (Junior)\",\n  \"Generative AI Engineer (Trainee)\",\n  \"Prompt Engineer\",\n  \"LLM Trainer\",\n  \"AI Trainer\",\n  \"Data Operations Analyst\"\n];\n\n// Block obvious senior/leadership titles\nconst BLOCK_WORDS = [\n  \"senior\", \"sr\", \"lead\", \"manager\", \"principal\", \"architect\", \"staff\", \"head\", \"director\"\n];\n\nconst normalize = (s) => (s || \"\").toLowerCase().trim();\nconst allowedNorm = ALLOWED_ROLES.map(normalize);\nconst blockNorm = BLOCK_WORDS.map(normalize);\n\n// STRICT experience blockers (remove if experience is required, unless explicitly fresher/entry)\nconst strictExpBlockPatterns = [\n  // Explicit 3+ years or more\n  /\\b([3-9]|1[0-9])\\s*\\+?\\s*(years?|yrs?)\\b/,\n  /\\b([3-9]|1[0-9])\\s*\\+\\s*(exp|experience)\\b/,\n  /\\b(minimum|min)\\s*([1-9]|1[0-9])\\s*(years?|yrs?)\\b/,\n\n  // Generic experience requirements (even without numbers)\n  /\\byears?\\s+of\\s+experience\\b/,\n  /\\bexperience\\s+required\\b/,\n  /\\brequired\\s+experience\\b/,\n  /\\bprior\\s+experience\\b/,\n  /\\bexperienced\\s+candidates?\\b/,\n  /\\bexperienced\\s+professional\\b/,\n];\n\nconst fresherAllowPatterns = [\n  /\\bfresher\\b/,\n  /\\bentry[-\\s]?level\\b/,\n  /\\bgraduate\\b/,\n  /\\b0\\s*[-–]\\s*2\\s*(years?|yrs?)\\b/,\n  /\\b0\\s*\\+?\\s*(years?|yrs?)\\b/,   // sometimes \"0 years\" / \"0+ years\"\n];\n\nconst out = [];\n\n// Each incoming item is one Adzuna response for (Role, Location) and has { count, results: [...] }\nfor (const reqItem of items) {\n  const results = reqItem.json?.results || [];\n\n  for (const job of results) {\n    const title = normalize(job.title);\n    const desc  = normalize(job.description);\n\n    if (!title) continue;\n\n    // 1) Block senior-ish titles\n    if (blockNorm.some(b => title.includes(b))) continue;\n\n    // 2) Keep only allowed roles (whitelist)\n    if (!allowedNorm.some(r => title.includes(r))) continue;\n\n    // 3) STRICT fresher-only experience filter\n    const mentionsExperience =\n      strictExpBlockPatterns.some(rx => rx.test(title) || rx.test(desc));\n\n    const explicitlyFresher =\n      fresherAllowPatterns.some(rx => rx.test(title) || rx.test(desc));\n\n    // If it mentions experience and does NOT explicitly say fresher/entry/0-2 -> reject\n    if (mentionsExperience && !explicitlyFresher) continue;\n\n    // Output one job per item\n    out.push({ json: job });\n  }\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        112
+      ],
+      "id": "190a66ca-e9ab-479e-a87e-b93255541a66",
+      "name": "Filter roles"
+    },
+    {
+      "parameters": {
+        "url": "https://api.adzuna.com/v1/api/jobs/in/search/1",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "app_id",
+              "value": "={{ $json.adzuna_app_id }}"
+            },
+            {
+              "name": "app_key",
+              "value": "={{ $json.adzuna_app_key }}"
+            },
+            {
+              "name": "what",
+              "value": "={{ $json.Roles }}"
+            },
+            {
+              "name": "where",
+              "value": "={{ $json.Locations }}"
+            },
+            {
+              "name": "results_per_page",
+              "value": "50"
+            },
+            {
+              "name": "sort_by",
+              "value": "date"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        928,
+        112
+      ],
+      "id": "ce01efec-6352-4397-b68c-99d17a271309",
+      "name": "Get the job links",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9a13f8c7-686e-4f03-b4a4-99127f4a6dae",
+              "name": "Skills",
+              "value": "[\n  \"HTML\",\n  \"CSS\",\n  \"ReactJS\",\n  \"Python\",\n  \"SQL\",\n  \"Pandas\",\n  \"NumPy\",\n  \"Power BI\",\n  \"Data Analysis\",\n  \"Excel\",\n  \"Machine Learning Basics\",\n  \"Generative AI (GenAI)\",\n  \"Prompt Engineering\",\n  \"LLM Training\",\n  \"n8n Automation\"\n]\n",
+              "type": "array"
+            },
+            {
+              "id": "2650a01a-779a-4424-a243-bd7ac79b8994",
+              "name": "Roles",
+              "value": "[\n  \"Data Analyst\",\n  \"Junior Data Analyst\",\n  \"Business Analyst\",\n  \"SQL Developer\",\n  \"Junior SQL Developer\",\n  \"Power BI Developer\",\n  \"BI Analyst\",\n  \"MIS Executive\",\n  \"Reporting Analyst\",\n  \"Junior Python Developer\",\n  \"Associate Software Engineer\",\n  \"Frontend Developer\",\n  \"React Developer\",\n  \"AI Engineer (Junior)\",\n  \"Generative AI Engineer (Trainee)\",\n  \"Prompt Engineer\",\n  \"LLM Trainer\",\n  \"AI Trainer\",\n  \"Data Operations Analyst\"\n]\n",
+              "type": "array"
+            },
+            {
+              "id": "faa8723a-49bf-472e-b19e-6150b07fcabc",
+              "name": "Locations",
+              "value": "[\n\"Hyderabad\", \n\"Chennai\", \n\"Bangalore\", \n\"Remote\"\n]",
+              "type": "array"
+            },
+            {
+              "id": "c7b67ec1-ecb4-442a-a4b2-4788087a1d1e",
+              "name": "Experience",
+              "value": "Fresher / Entry Level",
+              "type": "string"
+            },
+            {
+              "id": "cf39522a-d664-462e-b463-310b775bb497",
+              "name": "adzuna_app_id",
+              "value": "626f7f1b",
+              "type": "string"
+            },
+            {
+              "id": "028a1fa6-09e8-4e3d-bd98-fbed922b1643",
+              "name": "adzuna_app_key",
+              "value": "a92fe35cb8c24ccc4a08c2adb9fff556",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        304,
+        112
+      ],
+      "id": "c98f005b-363b-44eb-af1c-f63f543446ca",
+      "name": "Skills, Roles, Locations"
+    },
+    {
+      "parameters": {
+        "jsCode": "// DEDUPLICATE CLEAN JOBS\n// Mode: Run once for all items\n\nconst seen = new Set();\nconst out = [];\n\nconst normalize = (s) => (s || \"\").toLowerCase().trim();\n\nfor (const item of items) {\n  const j = item.json || {};\n\n  const jobId = j.job_id ? String(j.job_id) : \"\";\n  const link = normalize(j.apply_link || \"\");\n  const title = normalize(j.job_title || \"\");\n  const company = normalize(j.company || \"\");\n  const location = normalize(j.location || \"\");\n\n  const key =\n    (jobId && `id:${jobId}`) ||\n    (link && `url:${link}`) ||\n    `tcl:${title}|${company}|${location}`;\n\n  if (seen.has(key)) continue;\n\n  seen.add(key);\n  out.push(item);\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        112
+      ],
+      "id": "e59847ed-1d01-4bcc-ba64-3a6d4f1dd1a0",
+      "name": "Remove duplicate links"
+    },
+    {
+      "parameters": {
+        "jsCode": "// CLEAN + SELECT ONLY REQUIRED FIELDS\n// Mode: Run once for all items\n\nconst out = [];\n\nfor (const item of items) {\n  const j = item.json || {};\n\n  out.push({\n    json: {\n      job_title: j.title || \"\",\n      company: j.company?.display_name || \"\",\n      location:\n        j.location?.display_name ||\n        j.location?.area?.slice(-1)?.[0] ||\n        \"\",\n      apply_link: j.redirect_url || \"\",\n      posted_date: j.created || \"\"\n    }\n  });\n}\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        112
+      ],
+      "id": "d587bc63-144d-4430-9228-51bae689804a",
+      "name": "Filter Relevant Fields"
+    },
+    {
+      "parameters": {
+        "operation": "xlsx",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1968,
+        112
+      ],
+      "id": "ebc2ce0b-a753-4127-87c6-d5e239cf96d0",
+      "name": "Convert to File"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep only jobs posted in the last N days\nconst DAYS = 3; // change to 1/3/7 if you want more/less jobs\nconst cutoff = Date.now() - DAYS * 24 * 60 * 60 * 1000;\n\nconst out = [];\n\nfor (const item of items) {\n  const j = item.json || {};\n\n  // At this stage we still have Adzuna field: created\n  const d = j.created ? Date.parse(j.created) : NaN;\n\n  if (Number.isNaN(d)) continue;\n\n  if (d >= cutoff) out.push(item);\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        112
+      ],
+      "id": "3de5a9fa-3638-48d4-87fb-cb148eaddce9",
+      "name": "Fliter with Date to get newly added openings"
+    },
+    {
+      "parameters": {
+        "content": "## Job Searching Automation",
+        "height": 352,
+        "width": 2144,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        0,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "31040cad-f25e-478e-b969-c4b08711d8f1",
+      "name": "Sticky Note"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Skills, Roles, Locations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Roles": {
+      "main": [
+        [
+          {
+            "node": "Split Locations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Locations": {
+      "main": [
+        [
+          {
+            "node": "Get the job links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter roles": {
+      "main": [
+        [
+          {
+            "node": "Fliter with Date to get newly added openings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get the job links": {
+      "main": [
+        [
+          {
+            "node": "Filter roles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skills, Roles, Locations": {
+      "main": [
+        [
+          {
+            "node": "Split Roles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Relevant Fields": {
+      "main": [
+        [
+          {
+            "node": "Remove duplicate links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove duplicate links": {
+      "main": [
+        [
+          {
+            "node": "Convert to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fliter with Date to get newly added openings": {
+      "main": [
+        [
+          {
+            "node": "Filter Relevant Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "3f5c7f07-6b83-4f01-870c-ab199ec08228",
+  "meta": {
+    "instanceId": "16cb074f8b6e623f62e0d340cb4b4021fa9a622db49bc5c7131a226c32e46186"
+  },
+  "id": "FdLoce2JYE_lGYDkMjBY8",
+  "tags": []
+}
